@@ -136,17 +136,19 @@ cat > tsconfig.json << EOF
 EOF
 
 echo -e "${GREEN}✅ Installing and configuring ESLint${NC}"
-npm install --save-dev eslint @eslint/js@9 @typescript-eslint/parser @typescript-eslint/eslint-plugin eslint-config-love
+npm install --save-dev eslint @eslint/js@9 @typescript-eslint/parser @typescript-eslint/eslint-plugin eslint-config-love eslint-plugin-prettier eslint-config-prettier
 
 cat > eslint.config.js << EOF
 import globals from 'globals'
 import pluginJs from '@eslint/js'
 import tseslint from 'typescript-eslint'
 import love from 'eslint-config-love'
+import prettierConfig from 'eslint-config-prettier'
+import prettierPlugin from 'eslint-plugin-prettier'
 
 export default [
   {
-    ...love, 
+    ...love,
     files: ['**/*.{js,mjs,cjs,ts}']
   },
   {
@@ -154,6 +156,23 @@ export default [
   },
   pluginJs.configs.recommended,
   ...tseslint.configs.recommended,
+  ...tseslint.configs.stylistic,
+  prettierConfig,
+  {
+    plugins: {
+      prettier: prettierPlugin,
+    },
+    rules: {
+      'prettier/prettier': 'error',
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+      '@typescript-eslint/explicit-function-return-type': 'warn',
+      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/prefer-const': 'error',
+      'no-console': 'warn',
+      'prefer-const': 'error',
+      'no-var': 'error',
+    },
+  },
 ]
 EOF
 
@@ -164,11 +183,37 @@ cat > .prettierrc << EOF
 {
   "semi": true,
   "trailingComma": "all",
-  "singleQuote": false,
+  "singleQuote": true,
   "printWidth": 100,
   "tabWidth": 2,
-  "endOfLine": "auto"
+  "bracketSpacing": true,
+  "arrowParens": "always",
+  "endOfLine": "lf",
+  "quoteProps": "as-needed",
+  "bracketSameLine": false,
+  "proseWrap": "preserve"
 }
+EOF
+
+echo -e "${GREEN}✅ Creating ignore files${NC}"
+cat > .eslintignore << EOF
+node_modules/
+dist/
+build/
+coverage/
+*.min.js
+*.bundle.js
+EOF
+
+cat > .prettierignore << EOF
+node_modules/
+dist/
+build/
+coverage/
+*.min.js
+*.bundle.js
+package-lock.json
+yarn.lock
 EOF
 
 echo -e "${GREEN}✅ Installing lint-staged and husky${NC}"
@@ -176,8 +221,8 @@ npm install --save-dev lint-staged husky @commitlint/cli @commitlint/config-conv
 
 cat > .lintstagedrc << EOF
 {
-  "*.ts": ["prettier --list-different", "eslint"],
-  "*.md": "prettier --list-different"
+  "*.{ts,tsx,js,jsx}": ["prettier --write", "eslint --fix"],
+  "*.{json,md,yml,yaml}": ["prettier --write"]
 }
 EOF
 
@@ -229,6 +274,9 @@ jobs:
 
       - name: Run linter
         run: npm run lint
+
+      - name: Check formatting
+        run: npm run format:check
 
   test:
     runs-on: ubuntu-latest
@@ -287,7 +335,10 @@ npm install rimraf@4 -D
 npm pkg set scripts.dev="tsx watch src/index.ts"
 npm pkg set scripts.start="node dist/index.js"
 npm pkg set scripts.build="rimraf dist && pkgroll --minify"
-npm pkg set scripts.lint="eslint . --ext .ts ./src"
+npm pkg set scripts.lint="eslint . --ext .ts,.js"
+npm pkg set scripts.lint:fix="eslint . --ext .ts,.js --fix"
+npm pkg set scripts.format="prettier --write ."
+npm pkg set scripts.format:check="prettier --check ."
 npm pkg set scripts.test="echo \"Error: no test specified\" && exit 1"
 npm pkg set scripts.prepare="husky install"
 npm pkg set type="module"
