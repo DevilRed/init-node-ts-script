@@ -1,40 +1,54 @@
-#!/bin/bash
-# This script initializes a Node.js project with TypeScript, ESLint, Prettier, and Husky.
-# It sets up a basic project structure, installs necessary dependencies, and configures Git and GitHub Actions.
-# Check if the script is run from the root directory of the project
+#!/usr/bin/env bash
+# Initializes a Node.js + TypeScript project with ESLint (flat config), Prettier,
+# Husky (v9) and lint-staged. Run it from an EMPTY project folder.
+set -euo pipefail
 
-
-# Colors for messages
 GREEN='\033[0;32m'
 BLUE='\033[0;34m'
+RED='\033[0;31m'
 NC='\033[0m'
+
+step() { echo -e "${GREEN}✅ $1${NC}"; }
+fail() { echo -e "${RED}❌ $1${NC}" >&2; exit 1; }
 
 echo -e "${BLUE}🚀 Starting Node.js with TypeScript project setup...${NC}"
 
-# Get Git information
-GIT_NAME=$(git config --get user.name)
-GIT_EMAIL=$(git config --get user.email)
+# ---------------------------------------------------------------
+# Pre-flight checks
+# ---------------------------------------------------------------
+command -v node >/dev/null || fail "Node.js is not installed"
+command -v npm  >/dev/null || fail "npm is not installed"
+command -v git  >/dev/null || fail "git is not installed"
 
+NODE_MAJOR=$(node -p "process.versions.node.split('.')[0]")
+[ "$NODE_MAJOR" -ge 22 ] || fail "Node >= 22 required (found $(node -v))"
+
+[ ! -f package.json ] || fail "package.json already exists. Run this in an empty folder."
+
+GIT_NAME=$(git config --get user.name || true)
+GIT_EMAIL=$(git config --get user.email || true)
 if [ -z "$GIT_NAME" ] || [ -z "$GIT_EMAIL" ]; then
-    echo "❌ Error: Git user.name or user.email are not configured"
-    exit 1
+  fail "Git user.name or user.email are not configured"
 fi
 
-echo -e "${GREEN}✅ Initializing Node.js project${NC}"
-npm init -y
+# ---------------------------------------------------------------
+# Project + Git
+# ---------------------------------------------------------------
+step "Initializing Node.js project"
+npm init -y >/dev/null
 
-echo -e "${GREEN}✅ Initializing Git repository${NC}"
-git init
+step "Initializing Git repository"
+git init -q
 
-echo -e "${GREEN}✅ Creating .gitignore${NC}"
-cat > .gitignore << EOF
+step "Creating .gitignore"
+cat > .gitignore << 'EOF'
 # Dependencies
 node_modules/
-npm-debug.log
-yarn-debug.log
-yarn-error.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 
-# TypeScript
+# Build output
 dist/
 build/
 *.tsbuildinfo
@@ -45,14 +59,13 @@ build/
 .env.*.local
 
 # IDE - VSCode
-.vscode
 .vscode/*
 !.vscode/settings.json
 !.vscode/tasks.json
 !.vscode/launch.json
 !.vscode/extensions.json
 
-# System Files
+# System files
 .DS_Store
 Thumbs.db
 
@@ -60,26 +73,22 @@ Thumbs.db
 logs
 *.log
 
-# Coverage directory used by tools like istanbul
+# Coverage
 coverage/
 
-# Optional npm cache directory
+# Caches
 .npm
-
-# Optional eslint cache
 .eslintcache
-
-# Optional REPL history
 .node_repl_history
 
 # Output of 'npm pack'
 *.tgz
 EOF
 
-echo -e "${GREEN}✅ Creating README.md${NC}"
+step "Creating README.md"
 echo "# $(basename "$PWD")" > README.md
 
-echo -e "${GREEN}✅ Creating LICENSE${NC}"
+step "Creating LICENSE"
 cat > LICENSE << EOF
 MIT License
 
@@ -104,251 +113,148 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 EOF
 
-echo -e "${GREEN}✅ Installing TypeScript dependencies${NC}"
-npm install --save-dev typescript tsx pkgroll @types/node @types/jest
+# ---------------------------------------------------------------
+# package.json fields (set early so eslint.config.js is read as ESM)
+# ---------------------------------------------------------------
+step "Configuring package.json"
+npm pkg set type="module"
+npm pkg set private=true
+npm pkg set license="MIT"
+npm pkg delete description
+npm pkg set author="$GIT_NAME <$GIT_EMAIL>"
+npm pkg set engines.node=">=22.0.0"
+npm pkg delete main
+npm pkg set exports="./dist/index.js"
 
-echo -e "${GREEN}✅ Creating tsconfig.json${NC}"
-cat > tsconfig.json << EOF
+# ---------------------------------------------------------------
+# Dependencies
+# TypeScript is pinned below 6.1 because typescript-eslint does not
+# support newer majors yet. ESLint and @eslint/js are pinned together.
+# ---------------------------------------------------------------
+step "Installing TypeScript toolchain"
+npm install --save-dev "typescript@~5.9" tsx pkgroll rimraf @types/node
+
+step "Installing ESLint"
+npm install --save-dev eslint@9 @eslint/js@9 typescript-eslint globals eslint-config-prettier
+
+step "Installing Prettier, lint-staged and Husky"
+npm install --save-dev prettier lint-staged husky
+
+step "Installing runtime dependencies"
+npm install dotenv express cors
+npm install --save-dev @types/express @types/cors
+
+# ---------------------------------------------------------------
+# Config files
+# ---------------------------------------------------------------
+step "Creating tsconfig.json"
+cat > tsconfig.json << 'EOF'
 {
-  "\$schema": "https://json.schemastore.org/tsconfig",
+  "$schema": "https://json.schemastore.org/tsconfig",
   "compilerOptions": {
     "target": "ES2022",
     "module": "ESNext",
-    "moduleResolution": "Node",
+    "moduleResolution": "Bundler",
     "strict": true,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true,
     "isolatedModules": true,
     "resolveJsonModule": true,
-    "outDir": "./dist",
-    "rootDir": "./src",
-    "noEmit": false,
-    "types": ["node", "jest"],
-    "verbatimModuleSyntax": false,
-    "incremental": true,
-    "allowJs": true
+    "noEmit": true,
+    "types": ["node"]
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["node_modules", "dist", "**/*.spec.ts", "**/*.test.ts"]
+  "exclude": ["node_modules", "dist"]
 }
-
 EOF
 
-echo -e "${GREEN}✅ Installing and configuring ESLint${NC}"
-npm install --save-dev eslint @eslint/js@9 @typescript-eslint/parser @typescript-eslint/eslint-plugin eslint-config-love eslint-plugin-prettier eslint-config-prettier
-
-cat > eslint.config.js << EOF
-import globals from 'globals'
-import pluginJs from '@eslint/js'
-import tseslint from 'typescript-eslint'
-import love from 'eslint-config-love'
-import prettierConfig from 'eslint-config-prettier'
-import prettierPlugin from 'eslint-plugin-prettier'
+step "Creating eslint.config.js"
+cat > eslint.config.js << 'EOF'
+import globals from "globals";
+import pluginJs from "@eslint/js";
+import tseslint from "typescript-eslint";
+import prettier from "eslint-config-prettier";
 
 export default [
-  {
-    ...love,
-    files: ['**/*.{js,mjs,cjs,ts}']
-  },
-  {
-    languageOptions: { globals: globals.node }
-  },
+  { ignores: ["dist/", "node_modules/"] },
   pluginJs.configs.recommended,
   ...tseslint.configs.recommended,
-  ...tseslint.configs.stylistic,
-  prettierConfig,
-  {
-    plugins: {
-      prettier: prettierPlugin,
-    },
-    rules: {
-      'prettier/prettier': 'error',
-      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
-      '@typescript-eslint/explicit-function-return-type': 'warn',
-      '@typescript-eslint/no-explicit-any': 'warn',
-      '@typescript-eslint/prefer-const': 'error',
-      'no-console': 'warn',
-      'prefer-const': 'error',
-      'no-var': 'error',
-    },
-  },
-]
+  { languageOptions: { globals: globals.node } },
+  prettier,
+];
 EOF
 
-echo -e "${GREEN}✅ Installing and configuring Prettier${NC}"
-npm install --save-dev prettier
-
-cat > .prettierrc << EOF
+step "Creating Prettier config"
+cat > .prettierrc << 'EOF'
 {
   "semi": true,
   "trailingComma": "all",
-  "singleQuote": true,
+  "singleQuote": false,
   "printWidth": 100,
   "tabWidth": 2,
-  "bracketSpacing": true,
-  "arrowParens": "always",
-  "endOfLine": "lf",
-  "quoteProps": "as-needed",
-  "bracketSameLine": false,
-  "proseWrap": "preserve"
+  "endOfLine": "auto"
 }
 EOF
 
-echo -e "${GREEN}✅ Creating ignore files${NC}"
-cat > .eslintignore << EOF
-node_modules/
+cat > .prettierignore << 'EOF'
 dist/
-build/
-coverage/
-*.min.js
-*.bundle.js
-EOF
-
-cat > .prettierignore << EOF
 node_modules/
-dist/
-build/
-coverage/
-*.min.js
-*.bundle.js
 package-lock.json
-yarn.lock
 EOF
 
-echo -e "${GREEN}✅ Installing lint-staged and husky${NC}"
-npm install --save-dev lint-staged husky @commitlint/cli @commitlint/config-conventional
-
-cat > .lintstagedrc << EOF
+step "Creating lint-staged config"
+cat > .lintstagedrc.json << 'EOF'
 {
-  "*.{ts,tsx,js,jsx}": ["prettier --write", "eslint --fix"],
-  "*.{json,md,yml,yaml}": ["prettier --write"]
+  "*.ts": ["prettier --write", "eslint --fix"],
+  "*.{md,json}": "prettier --write"
 }
 EOF
 
-cat > commitlint.config.js << EOF
-export default { extends: ['@commitlint/config-conventional'] };
-
-EOF
-
-echo -e "${GREEN}✅ Creating project structure${NC}"
+# ---------------------------------------------------------------
+# Source + environment
+# ---------------------------------------------------------------
+step "Creating project structure"
 mkdir -p src
-cat > src/index.ts << EOF
-import 'dotenv/config';
+cat > src/index.ts << 'EOF'
+import "dotenv/config";
 
-console.log('Hello Node');
-console.log('Environment:', process.env.NODE_ENV);
+console.log("Hello Node");
+console.log("Environment:", process.env.NODE_ENV);
 EOF
 
-echo -e "${GREEN}✅ Setting up environment variables${NC}"
+step "Setting up environment variables"
 echo "NODE_ENV=development" > .env
+echo "NODE_ENV=development" > .env.example
 
-echo -e "${GREEN}✅ Setting up GitHub Actions${NC}"
-mkdir -p .github/workflows
-
-cat > .github/workflows/ci.yml << EOF
-name: CI
-
-on:
-  pull_request:
-    branches:
-      - main
-  push:
-    branches:
-      - main
-
-jobs:
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v2
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v2
-        with:
-          node-version: "23"
-
-      - name: Install dependencies
-        run: npm install
-
-      - name: Run linter
-        run: npm run lint
-
-      - name: Check formatting
-        run: npm run format:check
-
-  test:
-    runs-on: ubuntu-latest
-    needs: lint
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v2
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v2
-        with:
-          node-version: "23"
-
-      - name: Install dependencies
-        run: npm install
-
-      - name: Run tests
-        run: npm test
-
-  build:
-    runs-on: ubuntu-latest
-    needs: test
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v2
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v2
-        with:
-          node-version: "23"
-
-      - name: Install dependencies
-        run: npm install
-
-      - name: Build TypeScript
-        run: npm run build
-EOF
-
-echo -e "${GREEN}✅ Installing dotenv${NC}"
-npm install dotenv
-
-echo -e "${GREEN}✅ Setting up Husky${NC}"
-# Inicializar husky con el nuevo comando
-npx husky init
-
-# Crear los hooks manualmente
-echo "npm run lint" > .husky/pre-commit
-echo "npx --no -- commitlint --edit \$1" > .husky/commit-msg
-echo "npm run test" > .husky/pre-push
-
-# Dar permisos de ejecución a los hooks
-chmod +x .husky/pre-commit .husky/commit-msg .husky/pre-push
-
-echo -e "${GREEN}✅ Configuring npm scripts${NC}"
-npm install rimraf@4 -D
+# ---------------------------------------------------------------
+# npm scripts
+# ---------------------------------------------------------------
+step "Configuring npm scripts"
 npm pkg set scripts.dev="tsx watch src/index.ts"
 npm pkg set scripts.start="node dist/index.js"
 npm pkg set scripts.build="rimraf dist && pkgroll --minify"
-npm pkg set scripts.lint="eslint . --ext .ts,.js"
-npm pkg set scripts.lint:fix="eslint . --ext .ts,.js --fix"
+npm pkg set scripts.typecheck="tsc --noEmit"
+npm pkg set scripts.lint="eslint src"
 npm pkg set scripts.format="prettier --write ."
-npm pkg set scripts.format:check="prettier --check ."
-npm pkg set scripts.test="echo \"Error: no test specified\" && exit 1"
-npm pkg set scripts.prepare="husky install"
-npm pkg set type="module"
-npm pkg set engines.node=">=22.0.0"
-npm pkg set exports="./dist/index.js"
-npm pkg set private=true
-npm pkg set license="MIT"
-npm pkg set author="$GIT_NAME <$GIT_EMAIL>"
-npm pkg set repository.type="git"
+npm pkg set scripts.test="echo \"No tests yet\" && exit 0"
 
-echo "${BLUE}🎉 Project setup completed successfully!${NC}"
-echo "${BLUE}📝 You can start developing with:${NC}"
-echo "${GREEN}   npm run dev${NC}"
+# ---------------------------------------------------------------
+# Husky v9 (needs the git repo to exist; sets scripts.prepare itself)
+# ---------------------------------------------------------------
+step "Setting up Husky"
+npx husky init
+echo "npx lint-staged" > .husky/pre-commit
+echo "npm run typecheck && npm run test" > .husky/pre-push
+
+# ---------------------------------------------------------------
+# Verify
+# ---------------------------------------------------------------
+echo -e "${BLUE}🔍 Verifying setup...${NC}"
+echo "TypeScript: $(npx tsc -v)"
+npm run typecheck
+npm run lint
+
+echo -e "${BLUE}🎉 Project setup completed successfully!${NC}"
+echo -e "${BLUE}📝 You can start developing with:${NC}"
+echo -e "${GREEN}   npm run dev${NC}"

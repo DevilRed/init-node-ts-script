@@ -23,7 +23,7 @@ git clone https://github.com/username/$(basename "$PWD").git
 cd $(basename "$PWD")
 
 # Install dependencies
-npm install
+./init
 ```
 
 ## Usage
